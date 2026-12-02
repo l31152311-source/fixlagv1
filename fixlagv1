@@ -1,0 +1,150 @@
+local P, RS, L, W = game:GetService("Players"), game:GetService("RunService"), game:GetService("Lighting"), workspace
+local R, Q, saved = settings().Rendering, {[30] = 10, [50] = 6, [70] = 3, [100] = 1}, setmetatable({}, {__mode = "k"})
+local GREEN, RED, GREY, DIM = Color3.fromRGB(0, 170, 120), Color3.fromRGB(190, 55, 55), Color3.fromRGB(48, 48, 60), Color3.fromRGB(80, 80, 105)
+
+local function set(i, p, v)
+	pcall(function()
+		local c = i[p]
+		if c == v then return end
+		saved[i] = saved[i] or {}
+		if saved[i][p] == nil then saved[i][p] = c end
+		i[p] = v
+	end)
+end
+
+local function restore()
+	for i, t in pairs(saved) do
+		for p, v in pairs(t) do pcall(function() i[p] = v end) end
+		saved[i] = nil
+	end
+end
+
+-- {class, mức tối thiểu, thuộc tính, giá trị}
+local rules = {
+	{"BasePart", 30, "CastShadow", false},
+	{"BasePart", 50, "Reflectance", 0},
+	{"BasePart", 70, "Material", Enum.Material.SmoothPlastic},
+	{"MeshPart", 70, "RenderFidelity", Enum.RenderFidelity.Performance},
+	{"MeshPart", 100, "TextureID", ""},
+	{"PostEffect", 50, "Enabled", false},
+	{"Explosion", 50, "Visible", false},
+	{"Light", 70, "Enabled", false},
+	{"Highlight", 70, "Enabled", false},
+	{"Clouds", 70, "Enabled", false},
+	{"Atmosphere", 70, "Density", 0},
+	{"Atmosphere", 70, "Haze", 0},
+	{"Decal", 100, "Transparency", 1},
+	{"BillboardGui", 100, "Enabled", false},
+	{"SurfaceGui", 100, "Enabled", false},
+	{"Sky", 100, "StarCount", 0},
+	{"Sky", 100, "CelestialBodiesShown", false},
+}
+for _, c in {"ParticleEmitter", "Trail", "Beam", "Fire", "Smoke", "Sparkles"} do
+	table.insert(rules, {c, 50, "Enabled", false})
+end
+for _, p in {"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"} do
+	table.insert(rules, {"Sky", 100, p, ""})
+end
+
+local function mine(i) -- thuộc nhân vật của bạn?
+	local m = i:FindFirstAncestorWhichIsA("Model")
+	return m ~= nil and P:GetPlayerFromCharacter(m) == P.LocalPlayer
+end
+
+local function proc(i, l)
+	if i:IsA("Terrain") then return end
+	for _, r in rules do
+		if l >= r[2] and i:IsA(r[1]) then set(i, r[3], r[4]) end
+	end
+	-- 100%: ẩn toàn bộ vật thể (trừ nhân vật của bạn) nên GPU không phải vẽ
+	if l >= 100 and i:IsA("BasePart") and not mine(i) then set(i, "Transparency", 1) end
+end
+
+local function global(l)
+	local T = W.Terrain
+	if l >= 30 then set(L, "GlobalShadows", false) set(T, "Decoration", false) end
+	if l >= 50 then
+		set(L, "EnvironmentDiffuseScale", 0) set(L, "EnvironmentSpecularScale", 0)
+		set(T, "WaterWaveSize", 0) set(T, "WaterWaveSpeed", 0) set(T, "WaterReflectance", 0)
+	end
+	if l >= 100 then set(T, "WaterTransparency", 1) set(L, "FogEnd", 100) set(L, "FogStart", 0) set(L, "FogColor", Color3.new(0, 0, 0)) end
+	set(R, "QualityLevel", Enum.QualityLevel:FromValue(Q[l]))
+end
+
+-- Giao diện
+local g = Instance.new("ScreenGui", P.LocalPlayer:WaitForChild("PlayerGui"))
+g.ResetOnSpawn = false
+local f = Instance.new("Frame", g)
+f.Size, f.Position, f.BackgroundColor3 = UDim2.fromOffset(120, 0), UDim2.fromOffset(10, 60), Color3.fromRGB(22, 22, 30)
+f.AutomaticSize, f.Active, f.Draggable = Enum.AutomaticSize.Y, true, true
+local ll = Instance.new("UIListLayout", f)
+ll.Padding, ll.SortOrder, ll.HorizontalAlignment = UDim.new(0, 4), Enum.SortOrder.LayoutOrder, Enum.HorizontalAlignment.Center
+
+local n = 0
+local function mk(class, text, h)
+	n += 1
+	local o = Instance.new(class, f)
+	o.LayoutOrder, o.Size, o.BackgroundTransparency = n, UDim2.new(1, -8, 0, h), 1
+	o.Font, o.TextSize, o.TextColor3, o.Text = Enum.Font.SourceSansBold, 18, Color3.new(1, 1, 1), text
+	return o
+end
+
+local fps = mk("TextLabel", "FPS: --", 30)
+local toggle = mk("TextButton", "", 32)
+toggle.BackgroundTransparency = 0
+local on, sel, job, btns = false, 50, 0, {}
+
+-- Áp dụng theo trạng thái công tắc chính + mức đã chọn
+local function apply()
+	job += 1
+	local my = job
+	restore()
+	toggle.Text = on and "● BẬT" or "○ TẮT"
+	toggle.BackgroundColor3 = on and GREEN or RED
+	for k, b in btns do
+		b.BackgroundColor3 = k ~= sel and GREY or (on and GREEN or DIM)
+	end
+	if not on then return end
+	global(sel)
+	task.spawn(function()
+		local c = 0
+		for _, r in {L, W} do
+			for _, i in r:GetDescendants() do
+				if job ~= my then return end
+				proc(i, sel)
+				c += 1
+				if c % 400 == 0 then task.wait() end
+			end
+		end
+	end)
+end
+
+toggle.Activated:Connect(function() on = not on apply() end)
+
+for _, l in {30, 50, 70, 100} do
+	local b = mk("TextButton", l .. "%", 28)
+	b.BackgroundTransparency = 0
+	btns[l] = b
+	b.Activated:Connect(function() sel, on = l, true apply() end)
+end
+apply()
+
+-- Đếm FPS
+local fr, t = 0, 0
+RS.RenderStepped:Connect(function(dt)
+	fr += 1
+	t += dt
+	if t >= 0.5 then
+		local v = math.floor(fr / t + 0.5)
+		fps.Text = "FPS: " .. v
+		fps.TextColor3 = v >= 55 and Color3.fromRGB(0, 255, 120) or v >= 30 and Color3.fromRGB(255, 220, 0) or Color3.fromRGB(255, 70, 70)
+		fr, t = 0, 0
+	end
+end)
+
+-- Áp dụng cho vật thể mới
+for _, r in {L, W} do
+	r.DescendantAdded:Connect(function(i)
+		if on then task.defer(proc, i, sel) end
+	end)
+end
